@@ -418,7 +418,8 @@ export const renderGnavString = ({
       ? component(withLocalnavOverviewLabel(c, placeholders), index)
       : component(c, index)
   );
-  // Keep the CTAs in one measured toolbar group; the telephone has its own slot.
+  // Keep the CTAs in one measured toolbar group;
+  // the telephone has its own slot.
   const ctaComponents = components.filter(
     (c): c is PrimaryCTA | SecondaryCTA =>
       (c.type === 'PrimaryCTA' || c.type === 'SecondaryCTA') && c !== telephone
@@ -434,6 +435,11 @@ export const renderGnavString = ({
         ariaLabel: telephone.ariaLabel,
       })}</div>`
     : '';
+  const utilitiesHTML = ((): string => {
+    if (profileEnabled) return '<div data-cs-mask class="feds-profile-new"></div>';
+    if (unavEnabled) return '<div class="feds-utilities"></div>';
+    return '';
+  })();
 
   return `
 <nav class="${localnav ? "localnav" : ""}${isLocalnavWithoutMegaMenu ? " localnav--without-mega-menu" : ""}">
@@ -505,9 +511,7 @@ export const renderGnavString = ({
   ${pinnedTelHTML}
   ${productCTA === null ? '' : productEntryCTA(productCTA)}
   ${notificationsEnabled ? '<div class="feds-notifications-wrapper"></div>' : ''}
-  ${profileEnabled
-    ? '<div data-cs-mask class="feds-profile-new"></div>'
-    : unavEnabled ? '<div class="feds-utilities"></div>' : ''}
+  ${utilitiesHTML}
   ${breadcrumbs === null ? '' : renderBreadcrumbs(breadcrumbs)}
   <a href="#" class="trap-focus-gnav">.</a>
 </nav>
@@ -571,8 +575,8 @@ export const postRenderingTasks = async (
     initPopoverCloseOnUnavInteraction(input.mountpoint);
   }
 
-  const localnavMarginTop = 8;
-  const breadcrumbs = input.mountpoint.querySelector('nav > ul.feds-breadcrumbs');
+  const navMargin = 8;
+  const breadcrumbs = input.mountpoint.querySelector('nav > .feds-breadcrumbs');
   const mobileLocalnav = input.mountpoint.querySelector('li.feds-menu-wrapper');
   type NavType = "Default" | "DefaultCompact" | "Localnav" | "LocalnavCompact";
   const getGnavHeight = (): number => {
@@ -592,14 +596,18 @@ export const postRenderingTasks = async (
     const mobileLocalnavHeight = mobileLocalnav
       ? (mobileLocalnav as HTMLElement).offsetHeight
       : 0;
-    switch (navType) {
-      case "Default":
-      case "DefaultCompact":
-      case "Localnav": return navHeight + breadcrumbsHeight + localnavMarginTop;
-      case "LocalnavCompact": return navHeight + mobileLocalnavHeight + localnavMarginTop;
-      default: navType satisfies never;
-    }
-    return 0;
+    const secondaryRowHeight = ((): number => {
+      switch (navType) {
+        case "Default":
+        case "DefaultCompact":
+        case "Localnav": return breadcrumbsHeight;
+        case "LocalnavCompact": return mobileLocalnavHeight;
+        default: return navType satisfies never;
+      }
+    })();
+    return secondaryRowHeight > 0
+      ? navMargin + navHeight + secondaryRowHeight
+      : navMargin + navHeight + navMargin;
   };
 
   const fedsWindow = window as unknown as {
@@ -1091,24 +1099,28 @@ const initBranchBannerOffset = (mountpoint: HTMLElement): void => {
   const existing = document.getElementById(BRANCH_BANNER_ID);
   if (existing) setup(existing);
 
+  const onNodeAdded = (node: Node): void => {
+    const isBanner = node instanceof HTMLElement
+      && node.id === BRANCH_BANNER_ID;
+    if (!isBanner) return;
+    // Let the banner's own styles/layout settle before reading its
+    // computed position/height.
+    requestAnimationFrame(() => setup(node));
+  };
+
+  const onNodeRemoved = (node: Node): void => {
+    const isBanner = node instanceof HTMLElement
+      && node.id === BRANCH_BANNER_ID;
+    if (isBanner) teardown();
+  };
+
   // The preview overlay can add/remove the banner at any point in the page's
   // lifetime (not just once, like the language banner), so this observer is
   // kept running indefinitely rather than disconnecting after first sight.
   new MutationObserver((mutations) => {
     mutations.forEach((mutation) => {
-      mutation.addedNodes.forEach((node) => {
-        const isBanner = node instanceof HTMLElement
-          && node.id === BRANCH_BANNER_ID;
-        if (!isBanner) return;
-        // Let the banner's own styles/layout settle before reading its
-        // computed position/height.
-        requestAnimationFrame(() => setup(node));
-      });
-      mutation.removedNodes.forEach((node) => {
-        const isBanner = node instanceof HTMLElement
-          && node.id === BRANCH_BANNER_ID;
-        if (isBanner) teardown();
-      });
+      mutation.addedNodes.forEach(onNodeAdded);
+      mutation.removedNodes.forEach(onNodeRemoved);
     });
   }).observe(document.body, { childList: true });
 };
